@@ -19,6 +19,12 @@ groups:
         description: >
           CKAN portal the MCP tools query (passed as server_url). Must be reachable from the
           MCP server. Also read from LDM_PORTAL.
+      - key: ckanext.mcp_assistant.internal_url
+        placeholder: ""
+        description: >
+          Optional URL under which the MCP server reaches the portal when portal_url is not
+          reachable from it (e.g. http://ckan_ndsw:5000 in Docker). Tool calls go there; links
+          shown to users keep portal_url.
       - key: ckanext.mcp_assistant.llm.api_key
         placeholder: ""
         description: API key of the OpenAI-compatible LLM API (required; also read from OPENAI_API_KEY).
