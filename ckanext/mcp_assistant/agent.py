@@ -39,6 +39,11 @@ class Settings(object):
         self.mcp_url = kw.get("mcp_url", "http://127.0.0.1:3000/mcp")
         self.mcp_timeout = float(kw.get("mcp_timeout", 60))
         self.portal_url = (kw.get("portal_url") or "").rstrip("/")
+        # Optional URL under which the MCP server reaches the portal (e.g. the
+        # CKAN container on the Docker network). The LLM only ever sees
+        # portal_url; tool calls are sent to internal_url and URLs in the
+        # results are mapped back to portal_url.
+        self.internal_url = (kw.get("internal_url") or "").rstrip("/")
         self.max_tool_rounds = int(kw.get("max_tool_rounds", 8))
         self.max_tool_output = int(kw.get("max_tool_output", 15000))
         self.max_question_chars = int(kw.get("max_question_chars", 500))
@@ -106,6 +111,23 @@ def _shown_args(args):
                       for k, v in args.items() if k != "server_url")
 
 
+def _to_internal(url, settings):
+    # type: (Any, Settings) -> Any
+    """Public portal URL as given by the LLM -> URL the MCP server can reach."""
+    if (settings.internal_url and isinstance(url, str)
+            and url.rstrip("/") == settings.portal_url):
+        return settings.internal_url
+    return url
+
+
+def _to_public(text, settings):
+    # type: (str, Settings) -> str
+    """Internal portal URLs in tool output -> public portal URL."""
+    if settings.internal_url and settings.portal_url and text:
+        return text.replace(settings.internal_url, settings.portal_url)
+    return text
+
+
 def run(question, history, settings, llm, mcp_factory=None):
     # type: (str, Any, Settings, Any, Any) -> Dict[str, Any]
     """Answer one question. Returns ``{"answer": str, "steps": [...]}``.
@@ -143,12 +165,16 @@ def run(question, history, settings, llm, mcp_factory=None):
                 # never let the model send the tools to another portal by accident
                 if settings.portal_url and name in takes_server_url and not args.get("server_url"):
                     args["server_url"] = settings.portal_url
+                call_args = dict(args)
+                if "server_url" in call_args:
+                    call_args["server_url"] = _to_internal(call_args["server_url"], settings)
                 started = time.time()
                 try:
-                    text, is_error = result_text(client.call_tool(name, args))
+                    text, is_error = result_text(client.call_tool(name, call_args))
                 except Exception as e:  # one failing tool must not end the conversation
                     log.warning("MCP tool %s failed: %s", name, e)
                     text, is_error = u"Tool call failed: {0}".format(e), True
+                text = _to_public(text, settings)
                 first = text.strip().splitlines()[0][:120] if text.strip() else u""
                 steps.append({"tool": name, "args": _shown_args(args), "error": is_error,
                               "chars": len(text), "summary": first,
